@@ -49,6 +49,7 @@ Todas se agregan después de `node diagnostico.js`.
 | `--sin-falsos` | Oculta los falsos positivos y deja solo lo real. |
 | `--todo` | Lista cada línea, sin agrupar las repetidas. |
 | `--ultimas=10` | Cuántos mensajes distintos se muestran por proceso (por defecto 5). |
+| `--antiguos` | Cuenta como reales también los errores anteriores al último reinicio del proceso (por defecto se muestran como ANTIGUO y no cuentan). |
 | `--archivo=/ruta/log` | Agrega un log que no es de pm2. Se puede repetir. |
 | `--ayuda` | Muestra esta lista. |
 
@@ -83,7 +84,12 @@ El script termina con código 1 si hay algo real o un proceso caído, y con 0 si
    - `REAL x4 | …`: error real; `x4` es cuántas veces se repitió (ids y números largos se
      tratan como iguales para agrupar). Debajo, una `pista:` con qué mirar primero.
    - `FALSO | …` y debajo `-> motivo`: parecía error pero no lo es (un número suelto como
-     `503 ms`, un campo `error: null`, un nombre como `RUES_API_CALL_FAILED`, la palabra `terrorist`).
+     `503 ms`, un campo `error: null`, un nombre como `RUES_API_CALL_FAILED`, la palabra `terrorist`,
+     una línea de traza `at …`).
+   - `ANTIGUO | …`: error real, pero con fecha **anterior al último reinicio** del proceso. Los logs de
+     pm2 guardan lo de antes del reinicio, así que sin esto un problema ya resuelto seguiría
+     apareciendo. No cuenta en el resumen. Si vuelve a ocurrir después del reinicio, sale como REAL.
+     Solo se puede decidir si la línea trae fecha (formato de Nest o `2026-11-17 19:45:03`).
 3. **RESUMEN**: caídos, reinicios recientes, errores en búsquedas (los bots y el RUES),
    errores en otros, procesos sin errores reales y cuántos falsos positivos ignoró.
    La última línea dice `ATENCION: error en …` o `Todo en orden`.
@@ -161,7 +167,9 @@ pm2 logs pdf-api --nostream --lines 5000 | grep -F "<id-del-caso>"
 - **Corrección acordada:** `REPORTS_URL=http://127.0.0.1:5000` en el `.env` de `app-jobs` y
   `pm2 restart app-jobs --update-env`. Antes de cambiar el `.env`, hacer copia
   (`cp /home/desarrollo/app-jobs/.env /home/desarrollo/app-jobs/.env.bak-$(date +%F)`).
-- **Verificación:** tras el siguiente ciclo (minutos :00, :15, :30 y :45) debe aparecer
+- **Resultado:** corregido y verificado el 17-nov-2026 a las 7:49 PM:
+  `PDFs: 222 generados, 0 con error`.
+- **Verificación** (por si hay que repetirla): tras el siguiente ciclo debe aparecer
   `PDFs: N generados, M con error`:
 
 ```bash
