@@ -21,7 +21,35 @@ const CASOS = [
   ['Error: ECONNREFUSED 10.0.0.1:443', 'real'],
   ['[Nest] LOG [NestApplication] Nest application successfully started +1ms', 'nada'],
   ['WebSocket connection failed: Unexpected response code: 502', 'real'],
+  // 17-nov-2026, api-principal y cruce-secundario en thor
+  ['at Function.generate (/home/desarrollo/api/node_modules/.pnpm/openai@4.76.3/node_modules/openai/src/error.ts:84:14)', 'falso'],
+  ["type: 'invalid_request_error',", 'falso'],
+  ['error: {', 'falso'],
+  ['Error with gpt: NotFoundError: 404 The model `gpt-4` has been deprecated', 'real'],
+  ['Error trying Groq model groq/compound: 404 The model `groq/compound` does not exist', 'real'],
+  ['ERROR [PoliciaService] [Network Request Failed] URL: https://antecedentes.policia.gov.co/x | Error: net::ERR_ABORTED', 'real'],
+  ['ERROR [PoliciaService] [Browser Console Error] Failed to load resource: the server responded with a status of 403 ()', 'real'],
+  ["ERROR [FailedSearchQueueService] No se pudo encolar el reintento: No hay canal activo de RabbitMQ para la cola 'X'", 'real'],
 ];
+
+// Fechas de linea (para separar errores viejos de los actuales).
+const { fechaLinea } = require('./reglas');
+const FECHAS = [
+  ['[Nest] 2545538  - 11/17/2026, 7:15:26 PM     LOG x', new Date(2026, 10, 17, 19, 15, 26)],
+  ['[Nest] 2545538  - 11/17/2026, 12:05:00 AM    LOG x', new Date(2026, 10, 17, 0, 5, 0)],
+  ['[Nest] 2545538  - 11/17/2026, 12:30:00 PM    LOG x', new Date(2026, 10, 17, 12, 30, 0)],
+  ['2026-11-17 19:45:03,500 [INFO] x', new Date(2026, 10, 17, 19, 45, 3)],
+  ['sin fecha aqui', null],
+];
+let fallosFecha = 0;
+for (const [l, esp] of FECHAS) {
+  const f = fechaLinea(l);
+  const ok = esp === null ? f === null : f && f.getTime() === esp.getTime();
+  if (!ok) {
+    fallosFecha++;
+    console.log(`FALLA fecha: ${l} -> ${f}`);
+  }
+}
 
 let fallos = 0;
 for (const [linea, esperado] of CASOS) {
@@ -33,5 +61,6 @@ for (const [linea, esperado] of CASOS) {
     console.log(`FALLA: esperaba ${esperado}, dio ${obtenido} -> ${linea}`);
   }
 }
-console.log(fallos ? `${fallos} caso(s) fallaron de ${CASOS.length}` : `OK: ${CASOS.length} casos`);
-process.exit(fallos ? 1 : 0);
+const total = fallos + fallosFecha;
+console.log(total ? `${total} caso(s) fallaron` : `OK: ${CASOS.length} casos de reglas y ${FECHAS.length} de fechas`);
+process.exit(total ? 1 : 0);
