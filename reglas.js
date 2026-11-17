@@ -17,6 +17,11 @@ const HTTP_CTX =
 
 // -> { real: true } o { real: false, motivo: '...' }
 function clasifica(l) {
+  // Linea de traza de pila ("at Function.generate (/ruta/error.ts:84:14)"): el error en si
+  // ya aparece en la linea de arriba; esta solo contiene la palabra en una ruta.
+  if (/^at\s+\S/.test(l)) {
+    return { real: false, motivo: 'linea de traza de pila (at ...); el error esta en la linea anterior' };
+  }
   if (/\b403\b/.test(l)) return { real: true }; // p. ej. "403 dependencia:" del AccessGuard
   if (HTTP_CTX.test(l)) return { real: true };
 
@@ -27,7 +32,8 @@ function clasifica(l) {
     .replace(/\berror(es)?\s*[:=]\s*0\b/gi, ' ')
     .replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, ' ')
     .replace(/\b\w+_(error|failed)\w*\b/gi, ' ')
-    .replace(/terror\w*/gi, ' '); // "terrorist-data" contiene "error"
+    .replace(/terror\w*/gi, ' ') // "terrorist-data" contiene "error"
+    .replace(/\berror\s*:\s*[{[]/gi, ' '); // inicio de un objeto "error: {" (detalle de otro error)
   if (fuerte(limpia)) return { real: true };
 
   if (!fuerte(l)) {
@@ -41,7 +47,7 @@ function clasifica(l) {
   }
   return {
     real: false,
-    motivo: 'la palabra esta dentro de un nombre o constante (X_ERROR, ..._FAILED, terrorist)',
+    motivo: 'la palabra esta dentro de un nombre o campo (X_ERROR, ..._FAILED, terrorist, "error: {")',
   };
 }
 
@@ -64,6 +70,20 @@ const pista = (l) => {
 
 const sinColor = (l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim();
 
+// Fecha de una linea de log, en hora local del servidor, o null si no trae.
+//   Nest:   "11/17/2026, 7:15:26 PM"      Python/otros: "2026-11-17 19:45:03"
+function fechaLinea(l) {
+  let m = l.match(/(\d{1,2})\/(\d{1,2})\/(\d{4}),\s+(\d{1,2}):(\d{2}):(\d{2})\s+([AP])M/);
+  if (m) {
+    let h = +m[4] % 12;
+    if (m[7] === 'P') h += 12;
+    return new Date(+m[3], +m[1] - 1, +m[2], h, +m[5], +m[6]);
+  }
+  m = l.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  return null;
+}
+
 // Para agrupar lineas repetidas: quita pid/fecha de Nest, ids y numeros largos.
 const normaliza = (l) =>
   l
@@ -72,4 +92,4 @@ const normaliza = (l) =>
     .replace(/\b\d{4,}\b/g, '<n>')
     .replace(/\s+/g, ' ');
 
-module.exports = { fuerte, amplio, clasifica, pista, sinColor, normaliza };
+module.exports = { fuerte, amplio, clasifica, pista, sinColor, normaliza, fechaLinea };
