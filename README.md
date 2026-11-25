@@ -176,6 +176,51 @@ pm2 logs pdf-api --nostream --lines 5000 | grep -F "<id-del-caso>"
 pm2 logs app-jobs --nostream --lines 300 | grep -E "PDFs:|Corrida cortada|casos listos" | tail -5
 ```
 
+## 8. Correo de aprobación que no salió (504 al dar el OK en la Sergio)
+
+**Síntoma:** al dar el OK en el Workspace, el navegador muestra error (en F12 → Network, `approve`
+responde **504**) y el correo de aprobación nunca sale. **Causa:** el `approve` de la Sergio guarda el caso
+como `APPROVED` al empezar y después sube documentos a SharePoint y Spaces antes de responder; si tarda más
+que el timeout de nginx (60 s por defecto) llega el 504. El front pide el correo solo cuando el `approve`
+responde bien, así que no lo pide. El caso SÍ queda aprobado. Cada reintento repite todo el `approve`
+(puede duplicar documentos en SharePoint).
+
+**No repetir el OK.** Pasos:
+
+1. **Encontrar los casos** aprobados sin correo (solo lee; busca hoy y ayer en UTC). En thor:
+
+```bash
+cd /home/desarrollo/app-jobs && NODE_PATH=$PWD/node_modules node /home/desarrollo/diagnostico-thor/aprobados-sin-correo.js
+```
+
+   La tabla marca `ENVIAR CORREO` en los que figuran `APPROVED` en la base de datos. Copia el `id`.
+   (`nombre` sale de la base de datos; `intentos` es cuántas veces se dio el OK.)
+
+2. **Pedir el correo** (una vez por caso). En el navegador donde estás con la sesión de la Sergio:
+   F12 → **Console** (si no deja pegar, escribe `allow pasting`), pega y pulsa Enter; te pide el id:
+
+```js
+const id=prompt('Id del caso'); if(id) fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:'{}'}).then(r=>r.json()).then(console.log)
+```
+
+   `success: true` = pedido. `deferred: true` = espera a otras personas del mismo correo. `success: false` trae el motivo.
+   No sale la anotación ni los destinatarios que se escribieron en la ventana (se perdieron con el 504).
+
+3. **Confirmar** que salió, en thor:
+
+```bash
+pm2 logs notificaciones --nostream --lines 200 | grep -E "WORKSPACE_APPROVAL|aprobacion" | tail -6
+```
+
+   Debe salir `Outlook reply (msgId) aprobacion - OK` (en el hilo) u `Outlook nuevo correo aprobacion - OK` (correo
+   nuevo) y `Correo WORKSPACE_APPROVAL (…) enviado`. Búscalo en **Elementos enviados** de la cuenta conectada a la Sergio.
+
+4. Volver a correr el paso 1: ese caso ya no debe aparecer en la lista.
+
+**Evitar que se repita:** subir el `proxy_read_timeout` de nginx para `/app-server/` (ver el comando para
+leer la configuración en el chat/bitácora) o cambiar el código para que el `approve` no espere la subida
+a SharePoint. Ninguna de las dos está hecha.
+
 ## Reglas del servidor para no equivocarse
 
 - En thor **no** se edita código para «probar»: la configuración (`.env`) sí se ajusta a mano, con copia antes.
