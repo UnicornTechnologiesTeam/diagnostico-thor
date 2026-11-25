@@ -21,7 +21,7 @@ cada línea como **REAL** o **FALSO POSITIVO** (con el motivo).
 Desde PowerShell, en tu PC:
 
 ```bash
-scp -r G:\USA\lexchains.co\diagnostico-thor root@168.228.124.134:~/
+scp -r G:\USA\lexchains.co\diagnostico-thor root@168.228.124.134:/home/desarrollo/
 ```
 
 Si ya estaba copiado y solo cambió algo, el mismo comando lo sobrescribe.
@@ -33,7 +33,7 @@ ssh root@168.228.124.134
 ```
 
 ```bash
-cd ~/diagnostico-thor && node diagnostico.js
+cd /home/desarrollo/diagnostico-thor && node diagnostico.js
 ```
 
 ## 3. Opciones
