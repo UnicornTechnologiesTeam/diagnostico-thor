@@ -152,15 +152,18 @@ if quiere puertos; then
   titulo "3. PUERTOS QUE ESCUCHAN EN THOR"
   if tiene ss; then
     printf '  %-7s %-24s %-9s %s\n' "PUERTO" "DIRECCION" "ALCANCE" "PROCESO (pm2)"
-    ss -H -ltnp 2>/dev/null | awk '{print $4, $6}' | sort -t: -k2 -n -u | while read -r local proc; do
-      port="${local##*:}"; addr="${local%:*}"
+    # el nombre del proceso puede traer espacios ("node /home/..."): se toma todo desde la columna 6
+    ss -H -ltnp 2>/dev/null | awk '{l=$4; n=split(l,a,":"); port=a[n]; $1=$2=$3=$4=$5=""; sub(/^ +/,""); print port "\t" l "\t" $0}' \
+      | sort -t$'\t' -k1,1n -u | while IFS=$'\t' read -r port local proc; do
+      addr="${local%:*}"
       pid=$(echo "$proc" | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)
-      cmd=$(echo "$proc" | grep -oE '\(\("[^"]+"' | head -1 | sed 's/(("//')
+      cmd=$(echo "$proc" | grep -oE '\(\("[^"]+"' | head -1 | sed -E 's/^\(\("//; s/"$//; s#^node /.*/##' | cut -c1-34)
       nombre=""; [ -n "${pid:-}" ] && nombre=$(pm2nombre "$pid")
       case "$addr" in 127.*|"[::1]") alc="local";; *) alc="EXPUESTO";; esac
       printf '  %-7s %-24s %-9s %s\n' "$port" "$addr" "$alc" "${nombre:-$cmd}${pid:+ (pid $pid)}"
     done
     echo "  EXPUESTO = escucha en todas las interfaces; que se vea desde fuera depende del firewall del TI."
+    echo "  OJO: los puertos que publica Docker (docker-proxy) se saltan el ufw: ufw no los protege."
   else
     echo "  (no hay ss)"
   fi
@@ -194,10 +197,15 @@ if quiere servicios; then
   }
   revisa_local "nginx (http)" 80
   revisa_local "nginx (https)" 443
+  PUERTOS_ENV="$TMP/puertos_env"; : > "$PUERTOS_ENV"
   for f in "${ENVS[@]}"; do
     svc=$(basename "$(dirname "$f")")
     p=$(grep -E '^\s*(export\s+)?PORT\s*=' "$f" | tail -1 | sed -E 's/^[^=]*=\s*//; s/["'"'"' ]//g; s/#.*//')
-    [[ "$p" =~ ^[0-9]+$ ]] && revisa_local "$svc" "$p"
+    if [[ "$p" =~ ^[0-9]+$ ]]; then revisa_local "$svc" "$p"; echo "$p|$svc" >> "$PUERTOS_ENV"; fi
+  done
+  # dos servicios con el mismo PORT en su .env: solo uno puede escuchar a la vez
+  awk -F'|' '{u[$1]=(($1 in u)? u[$1]", ":"") $2; n[$1]++} END{for(p in n) if(n[p]>1) print p"|"u[p]}' "$PUERTOS_ENV" | sort | while IFS='|' read -r p us; do
+    reg AVISO servicios "puerto $p repetido" "lo declaran varios .env: $us (solo uno puede escuchar; ¿alguno no corre como servicio?)"
   done
   [ ${#ENVS[@]} -eq 0 ] && echo "  No se encontraron .env en $BASE/*/.env (usa --base=...)"
 fi
@@ -213,23 +221,34 @@ if quiere internas; then
       smtp) echo 25;; *) echo "";;
     esac
   }
+  anade_url() {  # url svc key : agrega host|puerto|svc:key (sin usuario ni clave)
+    local u="$1" svc="$2" key="$3" sch rest hp h p
+    [[ "$u" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*)://(.*)$ ]] || return 0
+    sch="${BASH_REMATCH[1],,}"; rest="${BASH_REMATCH[2]}"
+    rest="${rest##*@}"                          # PRIMERO quita usuario:clave (todo hasta la última @)
+    rest="${rest%%/*}"; rest="${rest%%\?*}"     # luego la ruta y los parámetros
+    [[ "$sch" == "mongodb+srv" ]] && { echo "SRV|$rest|$svc:$key" >> "$DEP"; return 0; }
+    local hosts; IFS=',' read -ra hosts <<< "$rest"     # varios hosts (replica set)
+    for hp in "${hosts[@]}"; do
+      h="${hp%%:*}"; p=""; [[ "$hp" == *:* ]] && p="${hp##*:}"
+      [ -z "$p" ] && p=$(defpuerto "$sch")
+      [[ -n "$h" && "$p" =~ ^[0-9]+$ ]] && echo "$h|$p|$svc:$key" >> "$DEP"
+    done
+    return 0
+  }
   for f in "${ENVS[@]}"; do
     svc=$(basename "$(dirname "$f")")
     # 1) valores con esquema: esquema://[usuario:clave@]host[:puerto][,host2...]/...
     grep -E '^\s*(export\s+)?[A-Za-z0-9_]+\s*=' "$f" | while IFS= read -r line; do
       key=$(echo "$line" | sed -E 's/^\s*(export\s+)?([A-Za-z0-9_]+).*/\2/')
       val=$(echo "$line" | sed -E 's/^[^=]*=\s*//; s/^["'"'"']//; s/["'"'"']\s*(#.*)?$//')
-      if [[ "$val" =~ ^([a-zA-Z][a-zA-Z0-9+.-]*)://(.*)$ ]]; then
-        sch="${BASH_REMATCH[1],,}"; rest="${BASH_REMATCH[2]}"
-        rest="${rest##*@}"                          # PRIMERO quita usuario:clave (todo hasta la última @)
-        rest="${rest%%/*}"; rest="${rest%%\?*}"     # luego la ruta y los parámetros
-        [[ "$sch" == "mongodb+srv" ]] && { echo "SRV|$rest|$svc:$key" >> "$DEP"; continue; }
-        IFS=',' read -ra hosts <<< "$rest"
-        for hp in "${hosts[@]}"; do
-          h="${hp%%:*}"; p=""; [[ "$hp" == *:* ]] && p="${hp##*:}"
-          [ -z "$p" ] && p=$(defpuerto "$sch")
-          [[ -n "$h" && "$p" =~ ^[0-9]+$ ]] && echo "$h|$p|$svc:$key" >> "$DEP"
-        done
+      if [[ "$val" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*:// ]]; then
+        case "${val%%://*}" in
+          http|https|HTTP|HTTPS|ws|wss)   # una lista de URL separadas por coma (p. ej. FRONTEND_URL)
+            IFS=',' read -ra us <<< "$val"
+            for u in "${us[@]}"; do anade_url "${u// /}" "$svc" "$key"; done ;;
+          *) anade_url "$val" "$svc" "$key" ;;
+        esac
       elif [[ "$key" == *_HOST ]] && [ -n "$val" ] && [[ "$val" != *://* ]]; then
         pre="${key%_HOST}"
         p=$(grep -E "^\s*(export\s+)?${pre}_PORT\s*=" "$f" | tail -1 | sed -E 's/^[^=]*=\s*//; s/["'"'"' ]//g')
@@ -247,13 +266,23 @@ if quiere internas; then
     # agrupa por host:puerto y lista quién lo usa
     sort -u "$DEP" | awk -F'|' '{k=$1"|"$2; u[k]=(k in u? u[k]", ":"") $3} END{for(k in u) print k"|"u[k]}' | sort | while IFS='|' read -r h p usos; do
       if [ "$h" = "SRV" ]; then reg AVISO internas "mongodb+srv $p" "no se prueba (registro SRV) — usado por $usos"; continue; fi
+      # variables que usa el NAVEGADOR del usuario o que solo arman enlaces: que thor no llegue no es una falla
+      solo_nav=1
+      while IFS= read -r k; do [[ "$k" =~ (REDIRECT|FRONTEND|PUBLIC_FRONT) ]] || solo_nav=0; done < <(echo "$usos" | tr ',' '\n' | sed -E 's/^ *//; s/^[^:]*://')
       ip=$(resolver "$h")
-      if [ -z "$ip" ]; then reg FALLA internas "$h:$p" "no resuelve (DNS) — usado por $usos"; continue; fi
+      if [ -z "$ip" ]; then
+        if [ "$solo_nav" = 1 ]; then reg AVISO internas "$h:$p" "thor no resuelve el nombre, pero solo lo usa el navegador/enlaces — $usos"
+        else reg FALLA internas "$h:$p" "no resuelve (DNS) — usado por $usos"; fi
+        continue
+      fi
       r=$(tcp "$ip" "$p")
       case "$r" in
-        OK) reg OK internas "$h:$p" "conecta ($ip) — $usos";;
-        TIMEOUT) reg FALLA internas "$h:$p" "sin respuesta en ${TMO}s: firewall probable ($ip) — $usos";;
-        *) reg FALLA internas "$h:$p" "rechaza la conexión: servicio caído o puerto cerrado ($ip) — $usos";;
+        OK) if [ "$solo_nav" = 1 ] && [[ "$h" == localhost || "$h" == 127.* ]]; then reg AVISO internas "$h:$p" "enlace que apunta a localhost (los enlaces armados con él saldrían así) — $usos"; else reg OK internas "$h:$p" "conecta ($ip) — $usos"; fi;;
+        *) if [ "$solo_nav" = 1 ]; then
+             if [[ "$h" == localhost || "$h" == 127.* ]]; then reg AVISO internas "$h:$p" "enlace/origen que apunta a localhost y nada escucha ahí; si es una lista de orígenes permitidos, ignorar; si arma enlaces de correo, revisar — $usos"
+             else reg AVISO internas "$h:$p" "thor no llega, pero solo lo usa el navegador/enlaces — $usos"; fi
+           elif [ "$r" = TIMEOUT ]; then reg FALLA internas "$h:$p" "sin respuesta en ${TMO}s: firewall probable ($ip) — $usos"
+           else reg FALLA internas "$h:$p" "rechaza la conexión: servicio caído o puerto cerrado ($ip) — $usos"; fi;;
       esac
     done
   fi
@@ -366,14 +395,29 @@ if quiere fuentes; then
     esac
     printf '%s|fuentes|%s|%s — %s [%s]\n' "$est" "$dest" "$det" "$f" "$q" > "$TMP/f.$i"
   }
+  # OJO: nunca usar "wait" sin argumentos aquí: con la copia a reportes/ (tee) se queda esperando para siempre.
+  # Se espera solo a los PID de las pruebas, y se cuenta cuántas siguen vivas con kill -0.
+  PIDS=()
+  vivos() { local n=0 p; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && n=$((n+1)); done; echo "$n"; }
+  total=$(printf '%s\n' "$FUENTES" | grep -c '|')
   i=0
   while IFS='|' read -r h p ruta f q; do
     [ -z "$h" ] && continue
     i=$((i+1))
-    prueba_fuente "$i" "$h" "$p" "$ruta" "$f" "$q" &
-    while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n 2>/dev/null || sleep 0.2; done
+    prueba_fuente "$i" "$h" "$p" "$ruta" "$f" "$q" </dev/null &
+    PIDS+=("$!")
+    while [ "$(vivos)" -ge "$PAR" ]; do sleep 0.2; done
   done <<< "$FUENTES"
-  wait
+  # progreso cada 5 s mientras terminan las últimas pruebas
+  seg=0
+  while [ "$(vivos)" -gt 0 ]; do
+    sleep 1; seg=$((seg+1))
+    if [ $((seg % 5)) -eq 0 ]; then
+      hechas=$(ls "$TMP"/f.* 2>/dev/null | wc -l)
+      echo "  … $hechas de $total probadas (${seg}s)"
+    fi
+    [ "$seg" -ge 300 ] && { echo "  (pasaron 300 s: se corta la espera)"; break; }
+  done
   for n in $(seq 1 "$i"); do
     [ -f "$TMP/f.$n" ] || continue
     IFS='|' read -r est sec dest det < "$TMP/f.$n"
