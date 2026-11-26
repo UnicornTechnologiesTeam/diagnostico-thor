@@ -221,6 +221,32 @@ pm2 logs notificaciones --nostream --lines 200 | grep -E "WORKSPACE_APPROVAL|apr
 leer la configuración en el chat/bitácora) o cambiar el código para que el `approve` no espere la subida
 a SharePoint. Ninguna de las dos está hecha.
 
+## 9. Barrido de red: puertos, IPs y salida a las fuentes (barrido-red.sh)
+
+Revisa de una vez, **solo lectura**: IPs, ruta y DNS de thor; firewall (resumen); qué puertos escuchan y qué
+proceso de pm2 hay detrás; si los `PORT=` de cada `.env` escuchan y responden; si thor llega a cada
+host:puerto que nombran los `.env` (Postgres, Mongo, RabbitMQ, Redis, pdf-api…; **nunca imprime
+contraseñas**); y si llega a cada sitio que consultan los bots y el API (DNS, TCP y HTTPS), incluidos los
+puertos no estándar (antecedentes.policia :7005, inhabilidades.policia :8080, registraduría :8443,
+JCC :8181, consultaprocesos :448). No escanea rangos de red: solo los destinos de su lista.
+
+Llevarlo (desde PowerShell en tu PC) y correrlo en thor:
+
+```bash
+scp G:\USA\lexchains.co\diagnostico-thor\barrido-red.sh root@168.228.124.134:/home/desarrollo/diagnostico-thor/
+```
+
+```bash
+cd /home/desarrollo/diagnostico-thor && bash barrido-red.sh
+```
+
+Opciones: `--solo=red,firewall,puertos,servicios,internas,fuentes`, `--timeout=6`, `--http-timeout=20`,
+`--paralelo=8`, `--ip-publica`, `--sin-guardar`, `--ayuda`. Guarda copia en `reportes/barrido-red-<fecha>.log`.
+
+Cómo leerlo: `[OK]` funciona; `[AVISO]` la red llega pero el sitio responde raro (403, 5xx, certificado,
+lento); `[FALLA]` no llega. **«sin respuesta TCP… BLOQUEO de firewall probable»** es lo que hay que pedirle
+al TI de la universidad: el resumen final arma esa lista. Termina con código 1 si hay fallas.
+
 ## Reglas del servidor para no equivocarse
 
 - En thor **no** se edita código para «probar»: la configuración (`.env`) sí se ajusta a mano, con copia antes.
