@@ -268,10 +268,10 @@ if quiere internas; then
       if [ "$h" = "SRV" ]; then reg AVISO internas "mongodb+srv $p" "no se prueba (registro SRV) — usado por $usos"; continue; fi
       # variables que usa el NAVEGADOR del usuario o que solo arman enlaces: que thor no llegue no es una falla
       solo_nav=1
-      while IFS= read -r k; do [[ "$k" =~ (REDIRECT|FRONTEND|PUBLIC_FRONT) ]] || solo_nav=0; done < <(echo "$usos" | tr ',' '\n' | sed -E 's/^ *//; s/^[^:]*://')
+      while IFS= read -r k; do [[ "$k" =~ (REDIRECT|FRONTEND|PUBLIC_FRONT|^DATABASE_URL$) ]] || solo_nav=0; done < <(echo "$usos" | tr ',' '\n' | sed -E 's/^ *//; s/^[^:]*://')
       ip=$(resolver "$h")
       if [ -z "$ip" ]; then
-        if [ "$solo_nav" = 1 ]; then reg AVISO internas "$h:$p" "thor no resuelve el nombre, pero solo lo usa el navegador/enlaces — $usos"
+        if [ "$solo_nav" = 1 ]; then reg AVISO internas "$h:$p" "thor no resuelve el nombre, pero esa variable no abre conexiones (navegador, enlaces o marcador) — $usos"
         else reg FALLA internas "$h:$p" "no resuelve (DNS) — usado por $usos"; fi
         continue
       fi
@@ -280,7 +280,7 @@ if quiere internas; then
         OK) if [ "$solo_nav" = 1 ] && [[ "$h" == localhost || "$h" == 127.* ]]; then reg AVISO internas "$h:$p" "enlace que apunta a localhost (los enlaces armados con él saldrían así) — $usos"; else reg OK internas "$h:$p" "conecta ($ip) — $usos"; fi;;
         *) if [ "$solo_nav" = 1 ]; then
              if [[ "$h" == localhost || "$h" == 127.* ]]; then reg AVISO internas "$h:$p" "enlace/origen que apunta a localhost y nada escucha ahí; si es una lista de orígenes permitidos, ignorar; si arma enlaces de correo, revisar — $usos"
-             else reg AVISO internas "$h:$p" "thor no llega, pero solo lo usa el navegador/enlaces — $usos"; fi
+             else reg AVISO internas "$h:$p" "thor no llega, pero esa variable no abre conexiones (navegador, enlaces o marcador; p. ej. DATABASE_URL solo la lee el código para reconocer la instalación) — $usos"; fi
            elif [ "$r" = TIMEOUT ]; then reg FALLA internas "$h:$p" "sin respuesta en ${TMO}s: firewall probable ($ip) — $usos"
            else reg FALLA internas "$h:$p" "rechaza la conexión: servicio caído o puerto cerrado ($ip) — $usos"; fi;;
       esac
@@ -319,7 +319,6 @@ paco-api-v2-prod.azure-api.net|443|/|PACO (API)|bots
 www.datos.gov.co|443|/|Datos abiertos (datos.gov.co)|bot principal
 www.dian.gov.co|443|/|DIAN|API
 muisca.dian.gov.co|443|/|DIAN MUISCA|API
-ruesfront.rues.org.co|443|/|RUES (front)|bot principal, API
 www.rues.org.co|443|/|RUES|rues-search-by-queue, API
 elasticprd.rues.org.co|443|/|RUES (elastic)|rues-search-by-queue
 ruesapi.rues.org.co|443|/|RUES (API)|rues-search-by-queue
@@ -361,6 +360,23 @@ LISTA
 if quiere fuentes; then
   titulo "6. SALIDA A LAS FUENTES DE LOS BOTS Y SERVICIOS EXTERNOS"
   echo "  (DNS + conexión TCP al puerto + respuesta HTTPS; $PAR a la vez)"
+  tls_diag() {  # host ip puerto -> texto corto sobre quien presenta el certificado o donde se corta
+    local h="$1" ip="$2" p="$3" o o2 em er
+    tiene openssl || { echo ""; return; }
+    o=$(echo | timeout 8 openssl s_client -connect "$ip:$p" -servername "$h" 2>&1)
+    if echo "$o" | grep -q "BEGIN CERTIFICATE"; then
+      em=$(echo "$o" | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | openssl x509 -noout -issuer 2>/dev/null | sed -E 's/^issuer= *//' | cut -c1-80)
+      echo " | certificado emitido por: ${em:-?}"
+    else
+      er=$(echo "$o" | grep -iE "alert|errno|reset|unexpected eof|error" | head -1 | cut -c1-60)
+      o2=$(echo | timeout 8 openssl s_client -connect "$ip:$p" -servername example.com 2>&1)
+      if echo "$o2" | grep -q "BEGIN CERTIFICATE"; then
+        echo " | con su nombre se corta (${er:-sin detalle}) pero con otro nombre SÍ pasa: filtro por nombre (SNI) del firewall"
+      else
+        echo " | se corta con cualquier nombre (${er:-sin detalle})"
+      fi
+    fi
+  }
   prueba_fuente() {  # idx host puerto ruta fuente quien
     local i="$1" h="$2" p="$3" ruta="$4" f="$5" q="$6" ip r out code t rc est det url
     local dest="$h:$p"
@@ -379,12 +395,12 @@ if quiere fuentes; then
     if [ "$rc" -ne 0 ] && [[ "$rc" =~ ^(51|58|60)$ ]]; then
       out=$(curl -sS -k -o /dev/null -A "$UA" --connect-timeout "$TMO" --max-time "$HTTP_TMO" -w '%{http_code} %{time_total}' "$url" 2>/dev/null); rc2=$?
       code=${out%% *}; t=${out##* }
-      if [ "$rc2" = 0 ]; then printf 'AVISO|fuentes|%s|HTTP %s en %ss, pero el certificado no es válido (los bots suelen ignorarlo) — %s [%s]\n' "$dest" "$code" "$t" "$f" "$q" > "$TMP/f.$i"; return; fi
+      if [ "$rc2" = 0 ]; then printf 'AVISO|fuentes|%s|HTTP %s en %ss, pero el certificado no es válido aquí (varios bots desactivan esa verificación)%s — %s [%s]\n' "$dest" "$code" "$t" "$(tls_diag "$h" "$ip" "$p")" "$f" "$q" > "$TMP/f.$i"; return; fi
       rc=$rc2
     fi
     code=${out%% *}; t=${out##* }
     if [ "$rc" -ne 0 ] || [ "$code" = "000" ]; then
-      printf 'AVISO|fuentes|%s|TCP abre pero HTTPS falla: %s — %s [%s]\n' "$dest" "$(explica_curl "$rc")" "$f" "$q" > "$TMP/f.$i"; return
+      printf 'AVISO|fuentes|%s|TCP abre pero HTTPS falla: %s%s — %s [%s]\n' "$dest" "$(explica_curl "$rc")" "$( [[ "$rc" =~ ^(35|56|51|58|60)$ ]] && tls_diag "$h" "$ip" "$p")" "$f" "$q" > "$TMP/f.$i"; return
     fi
     case "$code" in
       403) est=AVISO; det="la red llega, pero el sitio responde 403 en ${t}s (normal en algunas API; si el bot falla aquí, puede ser bloqueo anti-bot o de IP)";;
@@ -438,11 +454,17 @@ if [ "$nav" -gt 0 ]; then
   grep '^AVISO|' "$RES" | awk -F'|' '{printf "   - [%s] %s: %s\n", $2, $3, $4}'
 fi
 bloq=$(grep '^FALLA|fuentes|' "$RES" | grep -i 'firewall' | awk -F'|' '{print $3}' | sort -u | tr '\n' ' ')
+tls_cortes=$(grep '^AVISO|fuentes|' "$RES" | grep -c 'HTTPS falla')
 bloq_int=$(grep '^FALLA|internas|' "$RES" | grep -i 'firewall' | awk -F'|' '{print $3}' | sort -u | tr '\n' ' ')
 if [ -n "$bloq$bloq_int" ]; then
   echo; echo "  PARA EL TI DE LA UNIVERSIDAD (salida desde thor que parece bloqueada):"
   [ -n "$bloq" ] && echo "   Fuentes de los bots: $bloq"
   [ -n "$bloq_int" ] && echo "   Servicios internos/LexChains: $bloq_int"
+fi
+if [ "$tls_cortes" -ge 3 ]; then
+  echo; echo "  POSIBLE FILTRO DE CONTENIDO EN LA RED: $tls_cortes sitios abren TCP pero cortan el saludo TLS (mira la línea de cada uno:"
+  echo "  si dice 'filtro por nombre (SNI)' o el certificado lo emite el firewall, es la red de la universidad y no los sitios):"
+  grep '^AVISO|fuentes|' "$RES" | grep 'HTTPS falla' | awk -F'|' '{print "   - " $3}'
 fi
 [ "$GUARDAR" = 1 ] && echo && echo "  Copia guardada en: $LOG"
 if [ "$nfa" -gt 0 ]; then echo "  ATENCION: hay $nfa falla(s)."; exit 1; else echo "  Sin fallas."; exit 0; fi
