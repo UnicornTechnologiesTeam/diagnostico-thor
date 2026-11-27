@@ -19,14 +19,11 @@ ni bases de datos.
    Usa `barrido-red.sh` → [Herramienta 2](#herramienta-2--red-puertos-y-salida-a-los-sitios)
 
 
-**3. Di el OK a un caso y el correo de aprobación no salió**
+**3. Un correo no salió, se quedó pendiente o el destinatario está mal escrito**
 
-   Usa `aprobados-sin-correo.js` → [Herramienta 3](#herramienta-3--correo-de-aprobación-que-no-salió)
+   Incluye el caso «di el OK y el correo de aprobación no salió».
 
-
-**4. Un correo se quedó pendiente, falló o creo que el destinatario está mal escrito**
-
-   Usa `correos-fallidos.js` → [Herramienta 4](#herramienta-4--correos-pendientes-fallidos-o-mal-escritos)
+   Usa `correos.js` → [Herramienta 3](#herramienta-3--correos-pendientes-fallidos-mal-escritos-o-sin-enviar)
 
 
 ---
@@ -197,124 +194,116 @@ Cuando respondan, repite el paso 1 para confirmar.
 ---
 
 
-## Herramienta 3 · Correo de aprobación que no salió
+## Herramienta 3 · Correos (pendientes, fallidos, mal escritos o sin enviar)
 
-**Cuándo usarla:** diste el OK a un caso en el Workspace de la Sergio, el
-navegador mostró un error y el correo de aprobación nunca salió.
+**Cuándo usarla:**
 
-**Qué pasó:** el `approve` guarda el caso como aprobado y luego sube documentos
-a SharePoint antes de responder. Si tarda más de 60 s, nginx corta con un
-**504** (se ve en F12 → Network) y el front no llega a pedir el correo.
+- Diste el OK a un caso y el correo de aprobación no salió.
+- Quieres saber si un correo se quedó encolado, falló o está pendiente.
+- Sospechas que un destinatario está mal escrito (una coma en lugar de un punto).
 
-**El caso sí quedó aprobado. Solo falta el correo.**
+**Qué hace:** un solo comando con dos revisiones.
 
-> **No repitas el OK.** Cada reintento repite todo el `approve` y puede
+- **A. Casos aprobados sin pedido de correo.** Compara el log del API con la
+  base de datos.
+- **B. Correos fallidos o pendientes.** Lee el registro `email_audit` de Mongo
+  (solo guarda fallos y pendientes, **no los envíos buenos**, y se borra sola a
+  los 5 días) y marca los destinatarios mal escritos.
+
+Se puede correr desde **cualquier carpeta** de thor.
+
+> **No repitas el OK en la web.** Si el `approve` tarda más de 60 s, nginx corta
+> con un **504** (F12 → Network): el caso SÍ queda aprobado, pero el front no
+> llega a pedir el correo. Repetir el OK solo repite todo el proceso y puede
 > duplicar documentos en SharePoint.
 
 
 ### Pasos
 
-**1. Encontrar los casos aprobados sin correo.** Dentro de thor:
+**1. Correrlo.** Dentro de thor:
 
 ```bash
-cd /home/desarrollo/app-jobs && NODE_PATH=$PWD/node_modules node /home/desarrollo/diagnostico-thor/aprobados-sin-correo.js
+node /home/desarrollo/diagnostico-thor/correos.js
 ```
 
-Busca hoy y ayer (en hora UTC). La tabla marca `ENVIAR CORREO` en los casos
-que figuran aprobados. **Copia el `id` del caso.**
+Opciones:
 
+- `--solo=aprobados` → solo la revisión A.
+- `--solo=fallidos` → solo la revisión B.
+- `--dias=5` → mira 5 días hacia atrás (por defecto 2).
+- `--ayuda` → muestra todo.
 
-**2. Pedir el correo, un caso a la vez.**
+**2. Leer la revisión A.** Los casos con `ENVIAR CORREO` están aprobados y no
+tienen correo pedido. **Copia el `id` del caso.** La columna
+`aprobado_colombia` es la hora del OK.
 
-En el navegador donde tienes la sesión de la Sergio:
+**3. Leer la revisión B.** Cada correo tiene un estado:
+
+- `PENDING_PUBLISH` → no llegó a la cola; `app-jobs` lo vuelve a publicar.
+- `SEND_FAILED` → se intentó y falló; `app-jobs` lo reintenta hasta 3 veces.
+- `RETRY_QUEUED` → está en la cola esperando el resultado de un reintento.
+- `RESOLVED` → salió en un reintento, o se agotaron los reintentos
+  (la columna `error` lo dice).
+
+En «DESTINATARIOS CON PROBLEMAS DE ESCRITURA» marca: sin `@`, más de un `@`,
+espacios, dominio sin punto, puntos mal puestos. Si hay una dirección suelta
+seguida de otra con `@`, sugiere unirlas con punto.
+
+**4. Reenviar el correo, un caso a la vez.** En el navegador donde tienes la
+sesión de la Sergio:
 
 - Pulsa `F12` y entra a la pestaña **Console**.
 - Si no deja pegar, escribe `allow pasting` y Enter.
-- Pega esto y Enter. Te pide el id:
+- Pega esto y Enter. Te pide el id del caso y el correo de destino:
 
 ```js
-const id=prompt('Id del caso'); if(id) fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:'{}'}).then(r=>r.json()).then(console.log)
+const id=prompt('Id del caso'); const to=prompt('Correo(s) de destino, separados por coma (vacio = los del caso)'); if(id) fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to&&to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)
 ```
 
-La respuesta dice:
+**Esto envía el correo de verdad. Una sola vez por caso.** La respuesta dice:
 
 - `success: true` → el correo quedó pedido.
 - `deferred: true` → espera a otras personas del mismo correo.
 - `success: false` → trae el motivo.
 
-> La anotación y los destinatarios que escribiste en la ventana original se
-> perdieron con el 504. El correo sale sin ellos.
+La anotación escrita en la ventana original no se conserva al reenviar.
 
-
-**3. Confirmar que salió.** Dentro de thor:
+**5. Confirmar que salió.** Dentro de thor:
 
 ```bash
 pm2 logs notificaciones --nostream --lines 200 | grep -E "WORKSPACE_APPROVAL|aprobacion" | tail -6
 ```
 
-Debe aparecer una de estas dos:
-
 - `Outlook reply … aprobacion - OK` → salió dentro del hilo.
 - `Outlook nuevo correo aprobacion - OK` → salió como correo nuevo.
+- `redirigido a …` → **no le llegó a la persona**: fue a la bandeja de rescate.
 
 Búscalo también en **Elementos enviados** de la cuenta de la Sergio.
 
+**6. Volver a correr el paso 1.** Ese caso ya no debe aparecer en la revisión A.
 
-**4. Repetir el paso 1.** Ese caso ya no debe aparecer en la lista.
+**Importante:** una dirección bien formada pero que no existe (letras mal en el
+dominio) no se detecta. Outlook la acepta y el rebote llega a la bandeja de
+entrada como «No se pudo entregar».
+
+
+### Cómo funciona por dentro
+
+- Necesita `/home/desarrollo/app-jobs` (su `.env` con la conexión a la base de
+  datos y su módulo `pg`) y `/home/desarrollo/notificaciones` (su `.env` con
+  `MONGO_AUDIT_URI` y su módulo `mongodb`). Si tus carpetas están en otro
+  lugar, define `APP_JOBS` y `NOTIF` antes de correrlo.
+- Si una de las dos revisiones no puede correr (por ejemplo, falta un `.env`),
+  lo dice y hace la otra.
 
 
 ### Pendiente (no está hecho)
 
-Que el problema no vuelva. Hay dos caminos:
+Que el 504 no vuelva. Hay dos caminos:
 
 - Subir el `proxy_read_timeout` de nginx para `/app-server/`.
 - Cambiar el código para que el `approve` no espere la subida a SharePoint.
 
-
----
-
-
-## Herramienta 4 · Correos pendientes, fallidos o mal escritos
-
-**Cuándo usarla:** quieres saber si un correo se quedó sin salir (en la cola, en
-espera o fallido) o si no salió porque un destinatario está mal escrito
-(por ejemplo, una coma en lugar de un punto).
-
-**Qué hace:** lee el registro de correos fallidos o pendientes (`email_audit`,
-en Mongo). Solo guarda fallos y pendientes, **no los envíos buenos**, y se
-borra sola a los 5 días. Marca los destinatarios mal escritos y sugiere la
-corrección.
-
-
-### Pasos
-
-**1. Correrlo.** Dentro de thor, desde la carpeta de `notificaciones`
-(ahí están su `.env` y el módulo de Mongo):
-
-```bash
-cd /home/desarrollo/notificaciones && NODE_PATH=$PWD/node_modules node /home/desarrollo/diagnostico-thor/correos-fallidos.js
-```
-
-Mira 2 días por defecto. Para 5 días, agrega `5` al final.
-
-**2. Leer el estado de cada correo** (sale en «POR ESTADO» y en la tabla):
-
-- `PENDING_PUBLISH` → no llegó a la cola; `app-jobs` lo vuelve a publicar.
-- `SEND_FAILED` → se intentó y falló; `app-jobs` lo reintenta hasta 3 veces.
-- `RETRY_QUEUED` → está en la cola esperando el resultado de un reintento.
-- `RESOLVED` → salió en un reintento, o se agotaron los reintentos.
-  La columna `error` lo dice.
-
-**3. Ir a «DESTINATARIOS CON PROBLEMAS DE ESCRITURA».** Marca: sin `@`, más de
-un `@`, espacios, dominio sin punto, puntos mal puestos. Si hay una dirección
-suelta seguida de una con `@`, sugiere la unión con punto.
-
-**4. Corregir y reenviar.** Con el correo ya corregido, usa el paso 2 de la
-Herramienta 3 (la consola del navegador): te pregunta el id del caso y el correo.
-
-**Importante:** una dirección bien formada pero que no existe (letras mal en el
-dominio) no la detecta esta herramienta. Outlook la acepta y el rebote llega a
-la bandeja de entrada como «No se pudo entregar».
 
 
 ---
@@ -417,7 +406,8 @@ for d in app-jobs reportes; do echo -n "$d: "; grep -h '^JWT_KEY=' /home/desarro
   tocar `reglas.js`.
 - `barrido-red.sh` → Herramienta 2. La lista de sitios está dentro, una línea
   por sitio.
-- `aprobados-sin-correo.js` → Herramienta 3, paso 1.
+- `correos.js` → Herramienta 3 (une las revisiones de aprobados sin correo y de
+  correos fallidos o pendientes).
 
 
 ### Agregar un falso positivo nuevo
