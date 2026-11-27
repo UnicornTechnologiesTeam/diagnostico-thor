@@ -32,6 +32,23 @@ const CASOS = [
   ["ERROR [FailedSearchQueueService] No se pudo encolar el reintento: No hay canal activo de RabbitMQ para la cola 'X'", 'real'],
 ];
 
+// Pistas de los fallos de correo (27-nov-2026, notificaciones en thor).
+const { pista } = require('./reglas');
+const PISTAS = [
+  ['WARN Outlook nuevo correo aprobacion - fallo: ErrorInvalidRecipients Recipient henry is not resolved', 'mal escrito'],
+  ['WARN Correo fallido (WORKSPACE_APPROVAL -> henry, becerra@usa.edu.co) redirigido a germanjimenez@x.com', 'NO le llego'],
+  ['WARN Outlook reply (msgId) aprobacion - fallo: 404 ErrorItemNotFound', 'carpeta'],
+  ['WARN Outlook reply (conversationId) aprobacion - fallo: 400 InefficientFilter', 'conversacion'],
+];
+let fallosPista = 0;
+for (const [linea, texto] of PISTAS) {
+  const p = pista(linea);
+  if (!p || !p.includes(texto)) {
+    fallosPista++;
+    console.log(`FALLA pista: esperaba algo con "${texto}", dio ${p} -> ${linea}`);
+  }
+}
+
 // Fechas de linea (para separar errores viejos de los actuales).
 const { fechaLinea } = require('./reglas');
 const FECHAS = [
@@ -61,6 +78,6 @@ for (const [linea, esperado] of CASOS) {
     console.log(`FALLA: esperaba ${esperado}, dio ${obtenido} -> ${linea}`);
   }
 }
-const total = fallos + fallosFecha;
-console.log(total ? `${total} caso(s) fallaron` : `OK: ${CASOS.length} casos de reglas y ${FECHAS.length} de fechas`);
+const total = fallos + fallosFecha + fallosPista;
+console.log(total ? `${total} caso(s) fallaron` : `OK: ${CASOS.length} casos de reglas, ${FECHAS.length} de fechas y ${PISTAS.length} de pistas`);
 process.exit(total ? 1 : 0);
