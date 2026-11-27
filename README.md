@@ -24,6 +24,11 @@ ni bases de datos.
    Usa `aprobados-sin-correo.js` → [Herramienta 3](#herramienta-3--correo-de-aprobación-que-no-salió)
 
 
+**4. Un correo se quedó pendiente, falló o creo que el destinatario está mal escrito**
+
+   Usa `correos-fallidos.js` → [Herramienta 4](#herramienta-4--correos-pendientes-fallidos-o-mal-escritos)
+
+
 ---
 
 
@@ -264,6 +269,52 @@ Que el problema no vuelva. Hay dos caminos:
 
 - Subir el `proxy_read_timeout` de nginx para `/app-server/`.
 - Cambiar el código para que el `approve` no espere la subida a SharePoint.
+
+
+---
+
+
+## Herramienta 4 · Correos pendientes, fallidos o mal escritos
+
+**Cuándo usarla:** quieres saber si un correo se quedó sin salir (en la cola, en
+espera o fallido) o si no salió porque un destinatario está mal escrito
+(por ejemplo, una coma en lugar de un punto).
+
+**Qué hace:** lee el registro de correos fallidos o pendientes (`email_audit`,
+en Mongo). Solo guarda fallos y pendientes, **no los envíos buenos**, y se
+borra sola a los 5 días. Marca los destinatarios mal escritos y sugiere la
+corrección.
+
+
+### Pasos
+
+**1. Correrlo.** Dentro de thor, desde la carpeta de `notificaciones`
+(ahí están su `.env` y el módulo de Mongo):
+
+```bash
+cd /home/desarrollo/notificaciones && NODE_PATH=$PWD/node_modules node /home/desarrollo/diagnostico-thor/correos-fallidos.js
+```
+
+Mira 2 días por defecto. Para 5 días, agrega `5` al final.
+
+**2. Leer el estado de cada correo** (sale en «POR ESTADO» y en la tabla):
+
+- `PENDING_PUBLISH` → no llegó a la cola; `app-jobs` lo vuelve a publicar.
+- `SEND_FAILED` → se intentó y falló; `app-jobs` lo reintenta hasta 3 veces.
+- `RETRY_QUEUED` → está en la cola esperando el resultado de un reintento.
+- `RESOLVED` → salió en un reintento, o se agotaron los reintentos.
+  La columna `error` lo dice.
+
+**3. Ir a «DESTINATARIOS CON PROBLEMAS DE ESCRITURA».** Marca: sin `@`, más de
+un `@`, espacios, dominio sin punto, puntos mal puestos. Si hay una dirección
+suelta seguida de una con `@`, sugiere la unión con punto.
+
+**4. Corregir y reenviar.** Con el correo ya corregido, usa el paso 2 de la
+Herramienta 3 (la consola del navegador): te pregunta el id del caso y el correo.
+
+**Importante:** una dirección bien formada pero que no existe (letras mal en el
+dominio) no la detecta esta herramienta. Outlook la acepta y el rebote llega a
+la bandeja de entrada como «No se pudo entregar».
 
 
 ---
