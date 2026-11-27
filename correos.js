@@ -29,8 +29,13 @@ const SCHEMA = '"tenant-aca24624-3b73-4a53-8abe-31609309fed8"';
 const MAX_FICHAS = 10;
 
 // Comando para ENVIAR (o reenviar) el correo de aprobacion de un caso. Se pega en el NAVEGADOR, no en thor.
-// Pide dos datos: el id del CASO y el correo de destino. Cancelar en cualquiera NO envia nada.
-const COMANDO_ENVIO = `(()=>{const id=prompt('ID del caso'); if(!id) return; const to=prompt('Correo de destino (vacio = el del caso)'); if(to===null) return; fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)})()`;
+// Dos lineas para llenar (ID y CORREO); lo demas envia solo. Si no se cambian los dos textos AQUI_, no envia nada.
+const COMANDO_ENVIO = `(()=>{
+  const ID = 'AQUI_ID_DEL_CASO';
+  const CORREO = 'AQUI_EL_CORREO';
+  if (ID.includes('AQUI') || CORREO.includes('AQUI')) { console.log('Falta cambiar el ID y el CORREO. No se envio nada.'); return; }
+  fetch('/app-server/workspace/send-approval-email/' + ID, { method: 'POST', headers: { 'Content-Type': 'application/json', AUTHORIZATION: localStorage.getItem('token') }, body: JSON.stringify({ customRecipient: CORREO }) }).then(r => r.json()).then(console.log);
+})()`;
 
 let DIAS = 2;
 let SOLO = null;
@@ -405,15 +410,16 @@ function mostrarComandoEnvio() {
     'Se pega en el NAVEGADOR (F12 -> pestana Console), NO en thor.',
     'Si no deja pegar, escribe  allow pasting  y Enter; luego pega.',
     '',
-    'Te hace 2 preguntas (dos ventanitas):',
-    '  1) ID del caso  -> el id del CASO, NO el id del correo.',
-    '                     Sale en id_del_caso (bloque A) o en "ID del caso" (fichas).',
-    '  2) Correo de destino -> escribelo EN LA CAJA. Si la dejas vacia, va al correo del caso.',
+    'ANTES DE PEGARLO, cambia solo 2 textos (estan al principio):',
+    '  AQUI_ID_DEL_CASO  ->  el ID del CASO (NO el id del correo).',
+    '                        Sale en id_del_caso (bloque A) o en "ID del caso" (fichas).',
+    '  AQUI_EL_CORREO    ->  el correo al que debe llegar.',
     '',
-    'Cancelar en cualquiera de las dos NO envia nada.',
+    'Deja las comillas. Lo demas no se toca: el comando envia solo.',
+    'Si no cambias los dos textos, NO envia nada.',
     'Enviarlo una sola vez por caso. Si el caso no es seguro, confirmalo antes.',
   ]);
-  console.log('\nCOPIA DESDE AQUI (una sola linea):\n');
+  console.log('\nCOPIA DESDE AQUI (cambia el ID y el CORREO):\n');
   console.log(COMANDO_ENVIO);
   console.log('');
 }
