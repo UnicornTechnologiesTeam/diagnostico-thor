@@ -231,6 +231,8 @@ Opciones:
 - `--solo=aprobados` → solo la revisión A.
 - `--solo=fallidos` → solo la revisión B.
 - `--dias=5` → mira 5 días hacia atrás (por defecto 2).
+- `--comando` → muestra siempre, al final, el comando para **enviar** el correo
+  (por defecto solo sale cuando hay correos por revisar).
 - `--ayuda` → muestra todo.
 
 **2. Leer la revisión A.** Los casos con `ENVIAR CORREO` están aprobados y no
@@ -266,8 +268,10 @@ Después viene una **ficha por correo** (los 10 más recientes) con:
   Outlook no encuentra el correo original…).
 - **Qué hacer** → el siguiente paso.
 
-**4. Reenviar el correo, un caso a la vez.** En el navegador donde tienes la
-sesión de la Sergio:
+**4. Reenviar el correo, un caso a la vez.** `correos.js` imprime este comando
+al final, en un cuadro «COMANDO PARA ENVIAR (O REENVIAR) EL CORREO DE UN CASO»,
+cuando hay correos por revisar (o siempre con `--comando`). Se copia de ahí.
+En el navegador donde tienes la sesión de la Sergio:
 
 - Pulsa `F12` y entra a la pestaña **Console**.
 - Si no deja pegar, escribe `allow pasting` y Enter.
