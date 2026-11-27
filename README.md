@@ -278,7 +278,7 @@ En el navegador donde tienes la sesión de la Sergio:
 - Pega esto y Enter. Te pide el id del caso y el correo de destino:
 
 ```js
-(()=>{const id=prompt('Id del CASO (no el id del correo)'); if(!id) return; const to=prompt('Correo(s) de destino, separados por coma. Vacio = los del caso. Cancelar = NO enviar'); if(to===null) return; fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)})()
+(()=>{const id=prompt('ID del caso'); if(!id) return; const to=prompt('Correo de destino (vacio = el del caso)'); if(to===null) return; fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)})()
 ```
 
 **Esto envía el correo de verdad. Una sola vez por caso.** La respuesta dice:
