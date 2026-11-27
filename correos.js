@@ -239,6 +239,59 @@ function sugerencias(dirs) {
   return out;
 }
 
+// Para cada correo de aprobacion busca a que caso pertenece. Tres caminos, del mas seguro al menos:
+//   1) el id del correo original (payload.messageId) coincide con parameters.message_id del caso  -> SEGURO
+//   2) el pedido de correo que llego al API justo antes del fallo (log)                           -> probable
+//   3) casos aprobados en los 15 minutos anteriores al fallo (base de datos)                      -> candidatos
+async function ubicarCasos(datos, log) {
+  const aprob = datos.filter((x) => x.d.type === 'WORKSPACE_APPROVAL');
+  if (aprob.length === 0) return;
+  let c = null;
+  try {
+    const { Client } = cargar('pg', APP_JOBS);
+    c = new Client({ connectionString: leerEnv(APP_JOBS, 'POSTGRES_URL') });
+    await c.connect();
+    await c.query('set default_transaction_read_only = on');
+  } catch {
+    c = null; /* sin base de datos: solo se usa el log */
+  }
+  const campos = `id, coalesce(parameters->>'names', parameters->>'bussiness_name') as nombre, response_date`;
+  for (const x of aprob) {
+    const t = new Date(x.d.createdAt).getTime();
+    const orig = x.d.payload && x.d.payload.messageId;
+    try {
+      if (c && orig) {
+        const r = await c.query(`select ${campos} from ${SCHEMA}.client_tbl where parameters->>'message_id' = $1 limit 3`, [orig]);
+        if (r.rows.length) {
+          x.caso = { nivel: 'seguro', casos: r.rows };
+          continue;
+        }
+      }
+      const pedido = log && log.pedidos.filter((p) => p.ms <= t + 10000 && t - p.ms <= 180000).sort((a, b) => b.ms - a.ms)[0];
+      if (pedido) {
+        let fila = { id: pedido.id, nombre: null, response_date: null };
+        if (c) {
+          const r = await c.query(`select ${campos} from ${SCHEMA}.client_tbl where id = $1`, [pedido.id]);
+          if (r.rows[0]) fila = r.rows[0];
+        }
+        x.caso = { nivel: 'probable', casos: [fila] };
+        continue;
+      }
+      if (c) {
+        const r = await c.query(
+          `select ${campos} from ${SCHEMA}.client_tbl where workflow_status::text = 'APPROVED' and response_date between $1 and $2 order by response_date desc limit 5`,
+          [new Date(t - 15 * 60000), new Date(t + 60000)],
+        );
+        if (r.rows.length === 1) x.caso = { nivel: 'unico', casos: r.rows };
+        else if (r.rows.length > 1) x.caso = { nivel: 'candidatos', casos: r.rows };
+      }
+    } catch {
+      /* este correo queda sin caso */
+    }
+  }
+  if (c) await c.end().catch(() => {});
+}
+
 async function revisionB() {
   titulo('B. CORREOS FALLIDOS O PENDIENTES  (ultimos ' + DIAS + ' dia/s, hora Colombia)');
   const { MongoClient } = cargar('mongodb', NOTIF);
@@ -253,45 +306,19 @@ async function revisionB() {
     return 0;
   }
 
-  // Cada correo: destinatarios con problemas de escritura y caso probable (por la hora).
+  // Cada correo: destinatarios con problemas de escritura.
   let log = null;
   try {
     log = await leerLog();
   } catch {
-    /* sin log no hay caso probable */
+    /* sin log no hay caso por el pedido de correo */
   }
   const datos = docs.map((d) => {
     const dirs = direcciones(d.to);
     const raros = dirs.map((x) => ({ x, m: motivo(x) })).filter((y) => y.m);
-    const sugs = sugerencias(dirs);
-    let caso = null;
-    if (log && d.type === 'WORKSPACE_APPROVAL') {
-      const t = new Date(d.createdAt).getTime();
-      const cand = log.pedidos.filter((p) => p.ms <= t + 10000 && t - p.ms <= 180000).sort((a, b) => b.ms - a.ms)[0];
-      if (cand) caso = cand.id;
-    }
-    return { d, dirs, raros, sugs, caso };
+    return { d, dirs, raros, sugs: sugerencias(dirs), caso: null };
   });
-
-  // Nombres de los casos probables (si la base de datos responde).
-  const nombres = new Map();
-  const ids = [...new Set(datos.map((x) => x.caso).filter(Boolean))];
-  if (ids.length) {
-    try {
-      const { Client } = cargar('pg', APP_JOBS);
-      const c = new Client({ connectionString: leerEnv(APP_JOBS, 'POSTGRES_URL') });
-      await c.connect();
-      await c.query('set default_transaction_read_only = on');
-      const r = await c.query(
-        `select id, coalesce(parameters->>'names', parameters->>'bussiness_name') as nombre from ${SCHEMA}.client_tbl where id = any($1::uuid[])`,
-        [ids],
-      );
-      await c.end();
-      for (const row of r.rows) nombres.set(row.id, row.nombre);
-    } catch {
-      /* sin nombre: se muestra solo el id */
-    }
-  }
+  await ubicarCasos(datos.slice(0, MAX_FICHAS), log);
 
   // Resumen por estado
   const cuenta = {};
@@ -317,7 +344,7 @@ async function revisionB() {
 
   // Fichas
   const mostrar = datos.slice(0, MAX_FICHAS);
-  console.log(`\nFICHAS (los ${mostrar.length} mas recientes de ${datos.length}):`);
+  console.log(mostrar.length === datos.length ? `\nFICHAS (${datos.length}):` : `\nFICHAS (los ${mostrar.length} mas recientes de ${datos.length}):`);
   mostrar.forEach((x, i) => {
     const d = x.d;
     console.log('\n' + '-'.repeat(66));
@@ -329,8 +356,18 @@ async function revisionB() {
     if (d.retryAttempts !== undefined) console.log(`  Reintentos:       ${d.retryAttempts} de 3`);
     console.log(`  ID del correo:    ${d.messageId || '(sin id)'}    <- sirve para buscarlo en el log de notificaciones`);
     if (d.type === 'WORKSPACE_APPROVAL') {
-      if (x.caso) console.log(`  ID del caso:      ${x.caso}  (probable, por la hora)  ${nombres.get(x.caso) ? 'Persona: ' + nombres.get(x.caso) : ''}`);
-      else console.log('  ID del caso:      no se pudo ubicar (no hay pedido de correo cercano en el log del API)');
+      const k = x.caso;
+      const hora = (f) => (f ? colombia(f).slice(11) : '-');
+      if (!k) {
+        console.log('  ID del caso:      no se pudo ubicar (ni por el correo original, ni por el log, ni por los OK cercanos)');
+      } else if (k.nivel === 'candidatos') {
+        console.log('  ID del caso:      no es seguro. Estos casos se aprobaron poco antes del fallo:');
+        for (const c of k.casos) console.log(`       - ${c.id}   ${c.nombre || '(sin nombre)'}   aprobado a las ${hora(c.response_date)}`);
+      } else {
+        const c = k.casos[0];
+        console.log(`  ID del caso:      ${c.id}   (${{ seguro: 'SEGURO: coincide con el correo original', probable: 'probable: por el pedido de correo que llego antes del fallo', unico: 'probable: es el unico caso aprobado en los 15 minutos anteriores al fallo' }[k.nivel]})`);
+        console.log(`  Persona:          ${c.nombre || '(sin nombre)'}${c.response_date ? '   aprobado a las ' + hora(c.response_date) : ''}`);
+      }
     }
     console.log('  Causa:');
     for (const c of causas(d.error)) console.log('     - ' + c);
