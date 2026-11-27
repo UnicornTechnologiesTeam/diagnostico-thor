@@ -5,8 +5,9 @@
 // Hace dos revisiones:
 //   A. Casos APROBADOS a los que NO se les pidio el correo de aprobacion
 //      (compara el log del API con la base de datos).
-//   B. Correos FALLIDOS o PENDIENTES (registro email_audit de Mongo) y
-//      destinatarios mal escritos (coma en lugar de punto, sin @, etc.).
+//   B. Correos FALLIDOS o PENDIENTES (registro email_audit de Mongo): una ficha
+//      por correo con su ID, el caso probable, la causa en español y, si el
+//      destinatario esta mal escrito, un cuadro de ERROR DE TEXTO.
 //
 // Opciones:
 //   --solo=aprobados   solo la revision A
@@ -23,13 +24,14 @@ const APP_JOBS = process.env.APP_JOBS || '/home/desarrollo/app-jobs';
 const NOTIF = process.env.NOTIF || '/home/desarrollo/notificaciones';
 const LOG = process.env.LOG || '/root/.pm2/logs/api-principal-out.log';
 const SCHEMA = '"tenant-aca24624-3b73-4a53-8abe-31609309fed8"';
+const MAX_FICHAS = 10;
 
 let DIAS = 2;
 let SOLO = null;
 for (const a of process.argv.slice(2)) {
   let m;
   if (a === '--ayuda' || a === '-h') {
-    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 20).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 21).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(0);
   } else if ((m = a.match(/^--dias=(\d+)$/))) DIAS = Math.max(1, +m[1]);
   else if ((m = a.match(/^--solo=(aprobados|fallidos)$/))) SOLO = m[1];
@@ -39,7 +41,7 @@ for (const a of process.argv.slice(2)) {
   }
 }
 
-// Carga un modulo (pg, mongodb) desde la carpeta de otro proyecto.
+// ---------------------------------------------------------------- utilidades
 function cargar(modulo, carpeta) {
   try {
     return require(require.resolve(modulo, { paths: [carpeta] }));
@@ -48,7 +50,6 @@ function cargar(modulo, carpeta) {
   }
 }
 
-// Lee una variable del .env de otro proyecto (sin mostrarla).
 function leerEnv(carpeta, clave) {
   let texto;
   try {
@@ -63,36 +64,83 @@ function leerEnv(carpeta, clave) {
 
 const colombia = (d) => new Date(new Date(d).getTime() - 5 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
 const corto = (s, n) => (s && s.length > n ? s.slice(0, n) + '...' : s || '');
-const titulo = (t) => console.log('\n' + '='.repeat(64) + '\n' + t + '\n' + '='.repeat(64));
+const titulo = (t) => console.log('\n' + '='.repeat(66) + '\n' + t + '\n' + '='.repeat(66));
+
+// Cuadro de texto con borde. lineas = array de strings.
+function caja(encabezado, lineas) {
+  const ancho = Math.max(encabezado.length, ...lineas.map((l) => l.length)) + 2;
+  const borde = '+' + '-'.repeat(ancho + 2) + '+';
+  const fila = (t) => '| ' + t.padEnd(ancho) + ' |';
+  console.log('\n' + borde);
+  console.log(fila(encabezado));
+  console.log('+' + '-'.repeat(ancho + 2) + '+');
+  for (const l of lineas) console.log(fila(l));
+  console.log(borde);
+}
+
+// ---------------------------------------------------------------- lectura del log del API (una sola vez)
+let cacheLog = null;
+async function leerLog() {
+  if (cacheLog) return cacheLog;
+  const fmt = (d) => String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + String(d.getUTCDate()).padStart(2, '0') + '/' + d.getUTCFullYear();
+  const fechas = Array.from({ length: DIAS }, (_, i) => fmt(new Date(Date.now() - i * 86400000)));
+  const RE_AP = /\[Nest\] \d+\s+- (\d\d\/\d\d\/\d{4}, \d+:\d\d:\d\d [AP]M).*POST \/workspace\/approve\/([0-9a-f-]{36})/;
+  const RE_EM = /\[Nest\] \d+\s+- (\d\d)\/(\d\d)\/(\d{4}), (\d+):(\d\d):(\d\d) ([AP])M.*POST \/workspace\/send-approval-email\/([0-9a-f-]{36})/;
+
+  const r = { fechas, aprobados: new Map(), conCorreo: new Set(), pedidos: [], sueltos: 0, lineasSueltas: [] };
+  const rl = readline.createInterface({ input: fs.createReadStream(LOG), crlfDelay: Infinity });
+  for await (const line of rl) {
+    // El ultimo OK que hay en el log, de cualquier fecha (ayuda a ver si el log se roto o cambio de ruta).
+    if (line.includes('POST /workspace/approve/')) {
+      const u = line.match(RE_AP);
+      if (u) r.ultimoOk = u[1];
+    }
+    if (!fechas.some((d) => line.includes(d))) continue;
+    let m = line.match(RE_AP);
+    if (m) {
+      const a = r.aprobados.get(m[2]) || { veces: 0, ultima: '' };
+      a.veces++;
+      a.ultima = m[1];
+      r.aprobados.set(m[2], a);
+      continue;
+    }
+    m = line.match(RE_EM);
+    if (m) {
+      let h = +m[4] % 12;
+      if (m[7] === 'P') h += 12;
+      r.conCorreo.add(m[8]);
+      r.pedidos.push({ ms: Date.UTC(+m[3], +m[1] - 1, +m[2], h, +m[5], +m[6]), id: m[8] });
+      continue;
+    }
+    // Lineas de approve que no pude leer con el formato esperado (por si el formato cambia).
+    if (/POST \/workspace\/approve/.test(line)) {
+      r.sueltos++;
+      if (r.lineasSueltas.length < 2) r.lineasSueltas.push(line.slice(0, 150));
+    }
+  }
+  const st = fs.statSync(LOG);
+  r.archivo = `${LOG} (${(st.size / 1048576).toFixed(1)} MB, modificado ${colombia(st.mtime)} hora Colombia)`;
+  cacheLog = r;
+  return r;
+}
 
 // ---------------------------------------------------------------- A. Aprobados sin correo
 async function revisionA() {
   titulo('A. CASOS APROBADOS SIN PEDIDO DE CORREO  (ultimos ' + DIAS + ' dia/s)');
-  const fmt = (d) => String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + String(d.getUTCDate()).padStart(2, '0') + '/' + d.getUTCFullYear();
-  const fechas = Array.from({ length: DIAS }, (_, i) => fmt(new Date(Date.now() - i * 86400000)));
-  const RE_AP = /\[Nest\] \d+\s+- (\d\d\/\d\d\/\d{4}, \d+:\d\d:\d\d [AP]M).*POST \/workspace\/approve\/([0-9a-f-]{36})/;
-  const RE_EM = /POST \/workspace\/send-approval-email\/([0-9a-f-]{36})/;
-
-  const aprobados = new Map();
-  const conCorreo = new Set();
-  const rl = readline.createInterface({ input: fs.createReadStream(LOG), crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (!fechas.some((d) => line.includes(d))) continue;
-    let m = line.match(RE_AP);
-    if (m) {
-      const a = aprobados.get(m[2]) || { veces: 0, ultima: '' };
-      a.veces++;
-      a.ultima = m[1];
-      aprobados.set(m[2], a);
-      continue;
-    }
-    m = line.match(RE_EM);
-    if (m) conCorreo.add(m[1]);
+  const l = await leerLog();
+  const pendientes = [...l.aprobados.keys()].filter((id) => !l.conCorreo.has(id));
+  console.log(`Log revisado: ${l.archivo}`);
+  console.log(`Dias (UTC): ${l.fechas.join(', ')}`);
+  console.log(`OK dados: ${l.aprobados.size} | pedidos de correo: ${l.conCorreo.size} | OK SIN pedido de correo: ${pendientes.length}`);
+  if (l.sueltos > 0) {
+    console.log(`AVISO: hay ${l.sueltos} linea/s de "approve" que no pude leer (formato distinto). Ejemplo:`);
+    for (const x of l.lineasSueltas) console.log('   ' + x);
   }
-
-  const pendientes = [...aprobados.keys()].filter((id) => !conCorreo.has(id));
-  console.log(`Dias (UTC): ${fechas.join(', ')}`);
-  console.log(`OK dados: ${aprobados.size} | con pedido de correo: ${conCorreo.size} | SIN pedido de correo: ${pendientes.length}`);
+  if (l.aprobados.size === 0 && l.conCorreo.size > 0) {
+    console.log('AVISO: hay pedidos de correo pero NINGUN OK en estos dias. Puede que el log se haya');
+    console.log('       rotado (mira la fecha de modificacion de arriba) o que los OK vengan por otra ruta.');
+    console.log(`       Ultimo OK que aparece en el log (UTC): ${l.ultimoOk || 'ninguno en todo el archivo'}`);
+  }
   if (pendientes.length === 0) {
     console.log('Nada pendiente.');
     return 0;
@@ -103,7 +151,7 @@ async function revisionA() {
   await c.connect();
   await c.query('set default_transaction_read_only = on');
   const r = await c.query(
-    `select id, parameters->>'names' as nombre, workflow_status::text as estado, response_date from ${SCHEMA}.client_tbl where id = any($1::uuid[])`,
+    `select id, coalesce(parameters->>'names', parameters->>'bussiness_name') as nombre, workflow_status::text as estado, response_date from ${SCHEMA}.client_tbl where id = any($1::uuid[])`,
     [pendientes],
   );
   await c.end();
@@ -111,11 +159,11 @@ async function revisionA() {
   let porEnviar = 0;
   const filas = pendientes.map((id) => {
     const db = r.rows.find((x) => x.id === id);
-    const a = aprobados.get(id);
+    const a = l.aprobados.get(id);
     const ok = db && db.estado === 'APPROVED';
     if (ok) porEnviar++;
     return {
-      id,
+      id_del_caso: id,
       nombre: db ? db.nombre : '(no esta en la Sergio)',
       estado_bd: db ? db.estado : '-',
       aprobado_colombia: db && db.response_date ? colombia(db.response_date) : '-',
@@ -124,18 +172,41 @@ async function revisionA() {
     };
   });
   console.table(filas);
-  if (porEnviar) console.log('Para reenviar: consola de la web (F12) con el comando de la guia, usando el id de arriba.');
+  if (porEnviar) console.log('Para reenviar: consola de la web (F12) con el comando de la guia, usando el id_del_caso.');
   return porEnviar;
 }
 
 // ---------------------------------------------------------------- B. Fallidos / pendientes / mal escritos
-const ESTADOS = {
-  PENDING_PUBLISH: 'NO llego a la cola de RabbitMQ (app-jobs lo vuelve a publicar)',
-  REPUBLISHING: 'app-jobs lo esta republicando (dura segundos)',
-  SEND_FAILED: 'se intento enviar y FALLO (app-jobs reintenta, maximo 3 veces)',
-  RETRY_QUEUED: 'en la cola esperando el resultado de un reintento',
-  RESOLVED: 'enviado en un reintento, o reintentos agotados (mira la columna error)',
+const TIPOS = {
+  WORKSPACE_APPROVAL: 'Aprobacion de caso',
+  WORKSPACE_CLARIFICATION: 'Aclaracion de un caso',
+  WORKSPACE_MISSING_DOCS: 'Solicitud de documentos',
+  REPORT_DOWNLOAD_LINK: 'Enlace de descarga de reporte',
 };
+
+const ESTADOS = {
+  PENDING_PUBLISH: 'NO llego a la cola (app-jobs lo vuelve a publicar)',
+  REPUBLISHING: 'app-jobs lo esta republicando (dura segundos)',
+  SEND_FAILED: 'FALLO al enviar (app-jobs lo reintenta, maximo 3 veces)',
+  RETRY_QUEUED: 'en la cola esperando el resultado de un reintento',
+  RESOLVED: 'cerrado (salio en un reintento o se agotaron los reintentos)',
+};
+
+// Causas conocidas, en español. Un error puede traer varias (cada proveedor falla por su lado).
+const CAUSAS = [
+  [/ErrorInvalidRecipients|is not resolved/i, 'Outlook rechazo el mensaje: un destinatario esta mal escrito'],
+  [/invalid_grant/i, 'Gmail (cuenta tecnica): la autorizacion vencio o fue revocada (invalid_grant); hay que renovarla'],
+  [/resend[^|]*(validation|invalid)/i, 'Resend rechazo los datos del correo (suele ser un destinatario invalido)'],
+  [/ErrorItemNotFound/i, 'Outlook ya no encuentra el correo original (¿lo movieron de carpeta?)'],
+  [/InefficientFilter/i, 'Outlook rechazo la busqueda del hilo (defecto conocido)'],
+  [/ECONNREFUSED|ETIMEDOUT|ENOTFOUND/i, 'no se pudo conectar con un servicio de correo'],
+  [/rabbit/i, 'RabbitMQ no disponible'],
+];
+function causas(error) {
+  if (!error) return ['(sin detalle)'];
+  const out = CAUSAS.filter(([re]) => re.test(error)).map(([, t]) => t);
+  return out.length ? out : ['Error sin clasificar: ' + corto(error, 90)];
+}
 
 function direcciones(para) {
   const lista = Array.isArray(para) ? para : [para];
@@ -148,7 +219,7 @@ function direcciones(para) {
 
 function motivo(d) {
   if (/\s/.test(d)) return 'tiene espacios';
-  if (!d.includes('@')) return 'no tiene @ (¿coma en vez de punto?)';
+  if (!d.includes('@')) return 'falta el @ (¿coma en vez de punto?)';
   if ((d.match(/@/g) || []).length > 1) return 'tiene mas de un @';
   const [local, dominio] = d.split('@');
   if (!local) return 'falta lo de antes del @';
@@ -162,7 +233,7 @@ function sugerencias(dirs) {
   const out = [];
   for (let i = 0; i < dirs.length - 1; i++) {
     if (!dirs[i].includes('@') && /^[\w-]+$/.test(dirs[i]) && dirs[i + 1].includes('@') && !motivo(dirs[i + 1])) {
-      out.push(`${dirs[i]}, ${dirs[i + 1]}  ->  ¿${dirs[i]}.${dirs[i + 1]}?`);
+      out.push(`${dirs[i]}.${dirs[i + 1]}`);
     }
   }
   return out;
@@ -181,38 +252,99 @@ async function revisionB() {
     console.log('Sin registros: no hay correos fallidos ni pendientes en ese periodo.');
     return 0;
   }
+
+  // Cada correo: destinatarios con problemas de escritura y caso probable (por la hora).
+  let log = null;
+  try {
+    log = await leerLog();
+  } catch {
+    /* sin log no hay caso probable */
+  }
+  const datos = docs.map((d) => {
+    const dirs = direcciones(d.to);
+    const raros = dirs.map((x) => ({ x, m: motivo(x) })).filter((y) => y.m);
+    const sugs = sugerencias(dirs);
+    let caso = null;
+    if (log && d.type === 'WORKSPACE_APPROVAL') {
+      const t = new Date(d.createdAt).getTime();
+      const cand = log.pedidos.filter((p) => p.ms <= t + 10000 && t - p.ms <= 180000).sort((a, b) => b.ms - a.ms)[0];
+      if (cand) caso = cand.id;
+    }
+    return { d, dirs, raros, sugs, caso };
+  });
+
+  // Nombres de los casos probables (si la base de datos responde).
+  const nombres = new Map();
+  const ids = [...new Set(datos.map((x) => x.caso).filter(Boolean))];
+  if (ids.length) {
+    try {
+      const { Client } = cargar('pg', APP_JOBS);
+      const c = new Client({ connectionString: leerEnv(APP_JOBS, 'POSTGRES_URL') });
+      await c.connect();
+      await c.query('set default_transaction_read_only = on');
+      const r = await c.query(
+        `select id, coalesce(parameters->>'names', parameters->>'bussiness_name') as nombre from ${SCHEMA}.client_tbl where id = any($1::uuid[])`,
+        [ids],
+      );
+      await c.end();
+      for (const row of r.rows) nombres.set(row.id, row.nombre);
+    } catch {
+      /* sin nombre: se muestra solo el id */
+    }
+  }
+
+  // Resumen por estado
   const cuenta = {};
   for (const d of docs) cuenta[d.status] = (cuenta[d.status] || 0) + 1;
-  console.log('POR ESTADO:');
+  console.log('RESUMEN POR ESTADO:');
   for (const [e, n] of Object.entries(cuenta)) console.log(`  ${e}: ${n}  -> ${ESTADOS[e] || ''}`);
 
-  console.log('\nULTIMOS 20:');
-  console.table(
-    docs.slice(0, 20).map((d) => ({
-      hora_colombia: colombia(d.createdAt),
-      tipo: d.type,
-      para: corto(direcciones(d.to).join(' | '), 45),
-      estado: d.status,
-      reintentos: d.retryAttempts ?? 0,
-      error: corto(d.error, 60),
-    })),
-  );
-
-  const raros = [];
-  for (const d of docs) {
-    const dirs = direcciones(d.to);
-    for (const x of dirs) {
-      const m = motivo(x);
-      if (m) raros.push({ hora_colombia: colombia(d.createdAt), tipo: d.type, direccion: x, problema: m });
+  // Cuadro de ERROR DE TEXTO
+  const conTexto = datos.filter((x) => x.raros.length > 0);
+  if (conTexto.length > 0) {
+    const lineas = [];
+    for (const x of conTexto) {
+      lineas.push(`Correo ${corto(x.d.messageId || '(sin id)', 36)}   ${colombia(x.d.createdAt)}`);
+      for (const r of x.raros) lineas.push(`   "${r.x}"  ->  ${r.m}`);
+      for (const s of x.sugs) lineas.push(`   ¿Quisieron escribir:  ${s}  ?`);
+      lineas.push('');
     }
-    for (const s of sugerencias(dirs)) raros.push({ hora_colombia: colombia(d.createdAt), tipo: d.type, direccion: '(varias)', problema: s });
+    lineas.pop();
+    caja('ERROR DE TEXTO EN EL DESTINATARIO  (el correo NO sale hasta corregirlo)', lineas);
+  } else {
+    console.log('\nERROR DE TEXTO: ninguno (los destinatarios tienen forma de correo valida).');
   }
-  console.log('\nDESTINATARIOS CON PROBLEMAS DE ESCRITURA:');
-  if (raros.length === 0) console.log('  Ninguno: tienen forma de correo valida.');
-  else console.table(raros);
+
+  // Fichas
+  const mostrar = datos.slice(0, MAX_FICHAS);
+  console.log(`\nFICHAS (los ${mostrar.length} mas recientes de ${datos.length}):`);
+  mostrar.forEach((x, i) => {
+    const d = x.d;
+    console.log('\n' + '-'.repeat(66));
+    console.log(`CORREO ${i + 1} de ${mostrar.length}${x.raros.length ? '     *** ERROR DE TEXTO ***' : ''}`);
+    console.log(`  Hora (Colombia):  ${colombia(d.createdAt)}`);
+    console.log(`  Tipo:             ${TIPOS[d.type] || d.type}`);
+    console.log(`  Para:             ${x.dirs.join('  |  ') || '(vacio)'}`);
+    console.log(`  Estado:           ${d.status} - ${ESTADOS[d.status] || ''}`);
+    if (d.retryAttempts !== undefined) console.log(`  Reintentos:       ${d.retryAttempts} de 3`);
+    console.log(`  ID del correo:    ${d.messageId || '(sin id)'}    <- sirve para buscarlo en el log de notificaciones`);
+    if (d.type === 'WORKSPACE_APPROVAL') {
+      if (x.caso) console.log(`  ID del caso:      ${x.caso}  (probable, por la hora)  ${nombres.get(x.caso) ? 'Persona: ' + nombres.get(x.caso) : ''}`);
+      else console.log('  ID del caso:      no se pudo ubicar (no hay pedido de correo cercano en el log del API)');
+    }
+    console.log('  Causa:');
+    for (const c of causas(d.error)) console.log('     - ' + c);
+    let que;
+    if (x.raros.length) que = 'Corregir la direccion y reenviar el correo (paso 6 de la guia, consola de la web).';
+    else if (d.status === 'PENDING_PUBLISH') que = 'Esperar: app-jobs lo vuelve a publicar. Si pasan 10 minutos, revisar RabbitMQ.';
+    else if (d.status === 'SEND_FAILED' || d.status === 'RETRY_QUEUED') que = 'app-jobs lo reintenta. Si agota los reintentos, reenviarlo a mano.';
+    else que = 'Cerrado. Si la persona no lo recibio, reenviarlo a mano.';
+    console.log('  Que hacer:        ' + que);
+  });
+  console.log('\n' + '-'.repeat(66));
   console.log('Nota: una direccion bien escrita pero que no existe (letras mal en el dominio) NO se detecta aqui:');
   console.log('Outlook la acepta y el rebote llega a la bandeja como «No se pudo entregar».');
-  return docs.filter((d) => d.status !== 'RESOLVED').length + raros.length;
+  return datos.filter((x) => x.d.status !== 'RESOLVED').length + conTexto.filter((x) => x.d.status === 'RESOLVED').length;
 }
 
 // ---------------------------------------------------------------- principal
@@ -221,7 +353,7 @@ async function revisionB() {
   let fallo = false;
   for (const [clave, fn, etiqueta] of [
     ['aprobados', revisionA, 'A. Aprobados sin correo por enviar'],
-    ['fallidos', revisionB, 'B. Correos pendientes/fallidos o mal escritos'],
+    ['fallidos', revisionB, 'B. Correos pendientes, fallidos o con error de texto'],
   ]) {
     if (SOLO && SOLO !== clave) continue;
     try {
