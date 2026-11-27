@@ -63,7 +63,12 @@ function leerEnv(carpeta, clave) {
 }
 
 const colombia = (d) => new Date(new Date(d).getTime() - 5 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
-const corto = (s, n) => (s && s.length > n ? s.slice(0, n) + '...' : s || '');
+// Los logs de pm2 traen codigos de color (ANSI): se quitan para no pintar la terminal ni romper la lectura.
+const sinAnsi = (s) => String(s == null ? '' : s).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+const corto = (s, n) => {
+  const t = sinAnsi(s);
+  return t.length > n ? t.slice(0, n) + '...' : t;
+};
 const titulo = (t) => console.log('\n' + '='.repeat(66) + '\n' + t + '\n' + '='.repeat(66));
 
 // Cuadro de texto con borde. lineas = array de strings.
@@ -89,7 +94,8 @@ async function leerLog() {
 
   const r = { fechas, aprobados: new Map(), conCorreo: new Set(), pedidos: [], sueltos: 0, lineasSueltas: [] };
   const rl = readline.createInterface({ input: fs.createReadStream(LOG), crlfDelay: Infinity });
-  for await (const line of rl) {
+  for await (const crudo of rl) {
+    const line = sinAnsi(crudo);
     // El ultimo OK que hay en el log, de cualquier fecha (ayuda a ver si el log se roto o cambio de ruta).
     if (line.includes('POST /workspace/approve/')) {
       const u = line.match(RE_AP);
@@ -113,7 +119,7 @@ async function leerLog() {
       continue;
     }
     // Lineas de approve que no pude leer con el formato esperado (por si el formato cambia).
-    if (/POST \/workspace\/approve/.test(line)) {
+    if (/POST \/workspace\/approve\//.test(line)) {
       r.sueltos++;
       if (r.lineasSueltas.length < 2) r.lineasSueltas.push(line.slice(0, 150));
     }
