@@ -275,10 +275,19 @@ En el navegador donde tienes la sesión de la Sergio:
 
 - Pulsa `F12` y entra a la pestaña **Console**.
 - Si no deja pegar, escribe `allow pasting` y Enter.
-- Pega esto y Enter. Te pide el id del caso y el correo de destino:
+- **Antes de pegarlo, cambia solo 2 textos** (están al principio):
+  `AQUI_ID_DEL_CASO` por el ID del **caso** (no el id del correo) y
+  `AQUI_EL_CORREO` por el correo al que debe llegar. Deja las comillas.
+- Si no cambias los dos, **no envía nada**.
+- Pega y Enter:
 
 ```js
-(()=>{const id=prompt('ID del caso'); if(!id) return; const to=prompt('Correo de destino (vacio = el del caso)'); if(to===null) return; fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)})()
+(()=>{
+  const ID = 'AQUI_ID_DEL_CASO';
+  const CORREO = 'AQUI_EL_CORREO';
+  if (ID.includes('AQUI') || CORREO.includes('AQUI')) { console.log('Falta cambiar el ID y el CORREO. No se envio nada.'); return; }
+  fetch('/app-server/workspace/send-approval-email/' + ID, { method: 'POST', headers: { 'Content-Type': 'application/json', AUTHORIZATION: localStorage.getItem('token') }, body: JSON.stringify({ customRecipient: CORREO }) }).then(r => r.json()).then(console.log);
+})()
 ```
 
 **Esto envía el correo de verdad. Una sola vez por caso.** La respuesta dice:
