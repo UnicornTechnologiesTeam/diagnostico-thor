@@ -254,9 +254,14 @@ unirlas con punto (por ejemplo `henry, becerra@usa.edu.co` →
 Después viene una **ficha por correo** (los 10 más recientes) con:
 
 - **ID del correo** → sirve para buscarlo en el log de `notificaciones`.
-- **ID del caso (probable)** → se deduce por la hora, del pedido de correo que
-  llegó al API justo antes del fallo, junto con el nombre de la persona. Es una
-  deducción: confírmala antes de reenviar.
+- **ID del caso y nombre de la persona**, buscados por tres caminos, del más
+  seguro al menos:
+  1. **SEGURO** → el id del correo original coincide con el del caso.
+  2. **Probable** → el pedido de correo que llegó al API justo antes del fallo.
+  3. **Probable / candidatos** → los casos aprobados en los 15 minutos
+     anteriores al fallo (con la hora del OK). Si hay varios, los lista todos.
+
+  Si no es «SEGURO», confirma el nombre antes de reenviar.
 - **Causa** → en español (destinatario mal escrito, Gmail sin autorización,
   Outlook no encuentra el correo original…).
 - **Qué hacer** → el siguiente paso.
