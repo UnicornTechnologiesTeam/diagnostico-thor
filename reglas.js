@@ -53,7 +53,7 @@ function clasifica(l) {
 
 // Pistas para las lineas REALES conocidas: que mirar primero.
 const PISTAS = [
-  [/ErrorInvalidRecipients|is not resolved/i, 'un destinatario esta mal escrito (¿coma en vez de punto?): corre correos-fallidos.js para ver la direccion'],
+  [/ErrorInvalidRecipients|is not resolved/i, 'un destinatario esta mal escrito (¿coma en vez de punto?): corre correos.js para ver la direccion'],
   [/Correo fallido .*redirigido a/i, 'el correo NO le llego a la persona: se mando una copia a la bandeja de rescate'],
   [/ErrorItemNotFound/i, 'Outlook ya no encuentra el correo original (¿lo movieron de carpeta?): el correo pudo salir como nuevo, fuera del hilo'],
   [/InefficientFilter/i, 'Outlook rechazo la busqueda del hilo por conversacion (defecto conocido): el correo sale como nuevo'],
