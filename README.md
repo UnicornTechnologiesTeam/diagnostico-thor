@@ -245,9 +245,21 @@ tienen correo pedido. **Copia el `id` del caso.** La columna
 - `RESOLVED` → salió en un reintento, o se agotaron los reintentos
   (la columna `error` lo dice).
 
-En «DESTINATARIOS CON PROBLEMAS DE ESCRITURA» marca: sin `@`, más de un `@`,
-espacios, dominio sin punto, puntos mal puestos. Si hay una dirección suelta
-seguida de otra con `@`, sugiere unirlas con punto.
+Si algún destinatario está mal escrito sale un cuadro **ERROR DE TEXTO EN EL
+DESTINATARIO**: marca sin `@`, más de un `@`, espacios, dominio sin punto o
+puntos mal puestos. Si hay una dirección suelta seguida de otra con `@`, sugiere
+unirlas con punto (por ejemplo `henry, becerra@usa.edu.co` →
+`henry.becerra@usa.edu.co`).
+
+Después viene una **ficha por correo** (los 10 más recientes) con:
+
+- **ID del correo** → sirve para buscarlo en el log de `notificaciones`.
+- **ID del caso (probable)** → se deduce por la hora, del pedido de correo que
+  llegó al API justo antes del fallo, junto con el nombre de la persona. Es una
+  deducción: confírmala antes de reenviar.
+- **Causa** → en español (destinatario mal escrito, Gmail sin autorización,
+  Outlook no encuentra el correo original…).
+- **Qué hacer** → el siguiente paso.
 
 **4. Reenviar el correo, un caso a la vez.** En el navegador donde tienes la
 sesión de la Sergio:
