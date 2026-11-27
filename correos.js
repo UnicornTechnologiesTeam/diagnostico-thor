@@ -13,6 +13,8 @@
 //   --solo=aprobados   solo la revision A
 //   --solo=fallidos    solo la revision B
 //   --dias=5           cuantos dias hacia atras mirar (por defecto 2)
+//   --comando          muestra siempre, al final, el comando para ENVIAR el correo
+//                      (por defecto solo sale cuando hay correos por revisar)
 //   --ayuda            esta ayuda
 //
 // Rutas (cambiables con variables de entorno): APP_JOBS (/home/desarrollo/app-jobs),
@@ -26,14 +28,20 @@ const LOG = process.env.LOG || '/root/.pm2/logs/api-principal-out.log';
 const SCHEMA = '"tenant-aca24624-3b73-4a53-8abe-31609309fed8"';
 const MAX_FICHAS = 10;
 
+// Comando para ENVIAR (o reenviar) el correo de aprobacion de un caso. Se pega en el NAVEGADOR, no en thor.
+// Pide dos datos: el id del CASO y el correo de destino. Cancelar en cualquiera NO envia nada.
+const COMANDO_ENVIO = `(()=>{const id=prompt('Id del CASO (no el id del correo)'); if(!id) return; const to=prompt('Correo(s) de destino, separados por coma. Vacio = los del caso. Cancelar = NO enviar'); if(to===null) return; fetch('/app-server/workspace/send-approval-email/'+id.trim(),{method:'POST',headers:{'Content-Type':'application/json',AUTHORIZATION:localStorage.getItem('token')},body:JSON.stringify(to.trim()?{customRecipient:to.trim()}:{})}).then(r=>r.json()).then(console.log)})()`;
+
 let DIAS = 2;
 let SOLO = null;
+let SIEMPRE_COMANDO = false;
 for (const a of process.argv.slice(2)) {
   let m;
   if (a === '--ayuda' || a === '-h') {
-    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 21).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 23).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(0);
-  } else if ((m = a.match(/^--dias=(\d+)$/))) DIAS = Math.max(1, +m[1]);
+  } else if (a === '--comando') SIEMPRE_COMANDO = true;
+  else if ((m = a.match(/^--dias=(\d+)$/))) DIAS = Math.max(1, +m[1]);
   else if ((m = a.match(/^--solo=(aprobados|fallidos)$/))) SOLO = m[1];
   else {
     console.error('Opcion desconocida: ' + a + '  (usa --ayuda)');
@@ -390,6 +398,26 @@ async function revisionB() {
   return datos.filter((x) => x.d.status !== 'RESOLVED').length + conTexto.filter((x) => x.d.status === 'RESOLVED').length;
 }
 
+// ---------------------------------------------------------------- comando para enviar el correo
+function mostrarComandoEnvio() {
+  caja('COMANDO PARA ENVIAR (O REENVIAR) EL CORREO DE UN CASO', [
+    'Este comando ENVIA el correo de aprobacion de verdad.',
+    'Se pega en el NAVEGADOR (F12 -> pestana Console), NO en thor.',
+    'Si no deja pegar, escribe  allow pasting  y Enter; luego pega.',
+    '',
+    'Te hace 2 preguntas:',
+    '  1) el id del CASO (NO el id del correo): sale en la columna id_del_caso',
+    '     del bloque A o en "ID del caso" de las fichas',
+    '  2) el correo de destino: escribelo EN LA CAJA (vacio = los del caso)',
+    '',
+    'Cancelar en cualquiera de las dos NO envia nada.',
+    'Enviarlo una sola vez por caso. Si el caso no es seguro, confirmalo antes.',
+  ]);
+  console.log('\nCOPIA DESDE AQUI (una sola linea):\n');
+  console.log(COMANDO_ENVIO);
+  console.log('');
+}
+
 // ---------------------------------------------------------------- principal
 (async () => {
   const resumen = [];
@@ -411,5 +439,6 @@ async function revisionB() {
   for (const [e, n] of resumen) console.log(`  ${e}: ${n === 'ERROR' ? 'NO SE PUDO REVISAR' : n}`);
   const hay = resumen.some(([, n]) => n === 'ERROR' || n > 0);
   console.log(hay ? '\n>> HAY CORREOS QUE REVISAR (ver arriba).' : '\n>> Todo en orden: no hay correos pendientes ni mal escritos.');
+  if (hay || SIEMPRE_COMANDO) mostrarComandoEnvio();
   process.exitCode = fallo ? 2 : hay ? 1 : 0;
 })();
