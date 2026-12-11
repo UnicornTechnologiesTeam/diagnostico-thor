@@ -26,6 +26,11 @@ ni bases de datos.
    Usa `correos.js` → [Herramienta 3](#herramienta-3--correos-pendientes-fallidos-mal-escritos-o-sin-enviar)
 
 
+**4. Demostrar que el sistema está actualizado**
+
+   Usa `actualizaciones.sh` → [Herramienta 4](#herramienta-4--actualizaciones-del-sistema)
+
+
 ---
 
 
@@ -339,6 +344,46 @@ Que el 504 no vuelva. Hay dos caminos:
 ---
 
 
+## Herramienta 4 · Actualizaciones del sistema
+
+**Para qué sirve:** dejar la prueba de que thor está al día, o de qué falta.
+
+No instala ni reinicia nada. Lo único que cambia es la lista de versiones
+disponibles (`apt-get update`).
+
+
+### Pasos
+
+**1. Correrlo** (dentro de thor, en la carpeta):
+
+```bash
+sudo bash actualizaciones.sh
+```
+
+
+**2. Leer el VEREDICTO** (al final):
+
+- `AL DIA` → no queda nada por instalar ni por reiniciar.
+- `PENDIENTE` → dice qué falta y con qué comando.
+- `NO SE PUDO COMPROBAR` → no pudo consultar las versiones. No vale como prueba.
+
+
+**3. Leer las Aclaraciones.** Son cosas que siguen saliendo en `apt` y no son un
+descuido: paquetes que Ubuntu entrega por fases y parches que solo salen con
+suscripción Ubuntu Pro (esa decisión es de TI).
+
+
+**4. Enviar la prueba al TI:** la copia queda en
+`reportes/actualizaciones-<fecha>.log`. **No la subas a GitHub.**
+
+
+Solo mira paquetes del sistema (incluido Docker). No revisa las dependencias de
+npm ni el código de LexChains.
+
+
+---
+
+
 ## Casos conocidos
 
 
@@ -438,6 +483,7 @@ for d in app-jobs reportes; do echo -n "$d: "; grep -h '^JWT_KEY=' /home/desarro
   por sitio.
 - `correos.js` → Herramienta 3 (une las revisiones de aprobados sin correo y de
   correos fallidos o pendientes).
+- `actualizaciones.sh` → Herramienta 4.
 
 
 ### Agregar un falso positivo nuevo
